@@ -1,6 +1,6 @@
 {
   "name": "discord",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Discord Platform Module: bridges Discord to the ProperOS AI router and event bus",
   "author": "ProperOS",
   "license": "MIT",
@@ -10,8 +10,10 @@
     {
       "env": "DISCORD_TOKEN",
       "label": "Bot Token",
-      "description": "From the Discord Developer Portal (your application → Bot → Token). The bot needs the Message Content intent enabled.",
-      "secret": true
+      "description": "From the Discord Developer Portal (your application → Bot → Token). Each bot needs the Message Content intent enabled. Register several bots and they all share this module's plugins, commands, and memory.",
+      "secret": true,
+      "multiple": true,
+      "identity": "discord-bot"
     }
   ],
   "repository": "https://github.com/Proper-OS/module-discord",

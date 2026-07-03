@@ -249,24 +249,69 @@ function toInvocation(interaction: ChatInputCommandInteraction): SlashInvocation
 }
 
 // ---------------------------------------------------------------------------
+// Bot credentials — one module, many bots.
+// ---------------------------------------------------------------------------
+
+export interface BotCredential {
+  /** "default" for the bare DISCORD_TOKEN, otherwise the __SUFFIX, lowercased. */
+  label: string;
+  token: string;
+}
+
+/**
+ * Every bot this module should run: `DISCORD_TOKEN` (the default bot) plus
+ * one per `DISCORD_TOKEN__<NAME>` — the multi-instance credential convention,
+ * managed on the ProperOS Credentials page. All bots share the module's
+ * plugins, slash commands, AI routing, and memory; running several lets one
+ * assistant be in several voice channels of the same guild at once.
+ */
+export function discoverBotTokens(env: Record<string, string | undefined>): BotCredential[] {
+  const bots: BotCredential[] = [];
+  const base = env['DISCORD_TOKEN'];
+  if (base !== undefined && base !== '') bots.push({ label: 'default', token: base });
+  const prefix = 'DISCORD_TOKEN__';
+  const named = Object.keys(env)
+    .filter((key) => key.startsWith(prefix) && env[key] !== undefined && env[key] !== '')
+    .sort();
+  for (const key of named) bots.push({ label: key.slice(prefix.length).toLowerCase(), token: env[key] as string });
+  return bots;
+}
+
+// ---------------------------------------------------------------------------
 // The module.
 // ---------------------------------------------------------------------------
 
+interface BotState {
+  client: Client | null;
+  failure: string | null;
+}
+
 let ctx: ModuleContext;
-let client: Client | null = null;
-let failure: string | null = null;
 let connected = false;
+const bots = new Map<string, BotState>();
 const commands = new Map<string, RegisteredCommand>();
 
 const discord: ProperModule = {
   initialize(context: ModuleContext): void {
     ctx = context;
     ctx.health.register('gateway', () => {
-      if (failure !== null) return { status: 'fail', detail: failure };
-      if (client === null) return { status: 'warn', detail: 'idle — set DISCORD_TOKEN to connect' };
-      return client.isReady()
-        ? { status: 'ok', detail: `ws ping ${client.ws.ping}ms` }
-        : { status: 'warn', detail: 'connecting' };
+      if (bots.size === 0) {
+        return { status: 'warn', detail: 'idle — set DISCORD_TOKEN (or DISCORD_TOKEN__<NAME>) to connect' };
+      }
+      let worst: 'ok' | 'warn' | 'fail' = 'ok';
+      const parts: string[] = [];
+      for (const [label, bot] of bots) {
+        if (bot.failure !== null) {
+          worst = 'fail';
+          parts.push(`${label}: ${bot.failure}`);
+        } else if (bot.client?.isReady() === true) {
+          parts.push(`${label}: ok (ws ${bot.client.ws.ping}ms)`);
+        } else {
+          if (worst === 'ok') worst = 'warn';
+          parts.push(`${label}: connecting`);
+        }
+      }
+      return { status: worst, detail: parts.join('; ') };
     });
   },
 
@@ -287,50 +332,56 @@ const discord: ProperModule = {
   },
 
   async start(): Promise<void> {
-    const token = process.env['DISCORD_TOKEN'];
-    if (token === undefined || token === '') {
-      ctx.logger.warn('DISCORD_TOKEN not set — discord module is idle');
+    const credentials = discoverBotTokens(process.env);
+    if (credentials.length === 0) {
+      ctx.logger.warn('no bot token set — discord module is idle', { hint: 'DISCORD_TOKEN or DISCORD_TOKEN__<NAME>' });
       return;
     }
-    const c = new Client({
-      intents: [
-        GatewayIntentBits.Guilds,
-        GatewayIntentBits.GuildMessages,
-        GatewayIntentBits.MessageContent,
-        GatewayIntentBits.DirectMessages,
-      ],
-      partials: [Partials.Channel], // required to receive DMs
-    });
     const handle = createMessageHandler(ctx);
-    c.on(Events.MessageCreate, (message) => void handle(toIncoming(message)));
     const dispatch = createSlashDispatcher(commands, ctx.logger);
-    c.on(Events.InteractionCreate, (interaction) => {
-      if (interaction.isChatInputCommand()) void dispatch(toInvocation(interaction));
-    });
-    c.once(Events.ClientReady, (ready) => {
-      connected = true;
-      ctx.logger.audit('discord connected', { user: ready.user.tag, guilds: ready.guilds.cache.size });
-      if (commands.size > 0) {
-        ready.application.commands
-          .set(toApplicationCommands(commands) as never)
-          .then(() => ctx.logger.info('slash commands registered', { count: commands.size }))
-          .catch((err: unknown) => ctx.logger.error('slash command registration failed', { error: String(err) }));
+    // every bot shares the handlers, plugins, and AI routing; each answers
+    // only its own mentions/DMs because the adapter checks its own user id
+    await Promise.all(credentials.map(async ({ label, token }) => {
+      const state: BotState = { client: null, failure: null };
+      bots.set(label, state);
+      const c = new Client({
+        intents: [
+          GatewayIntentBits.Guilds,
+          GatewayIntentBits.GuildMessages,
+          GatewayIntentBits.MessageContent,
+          GatewayIntentBits.DirectMessages,
+        ],
+        partials: [Partials.Channel], // required to receive DMs
+      });
+      c.on(Events.MessageCreate, (message) => void handle(toIncoming(message)));
+      c.on(Events.InteractionCreate, (interaction) => {
+        if (interaction.isChatInputCommand()) void dispatch(toInvocation(interaction));
+      });
+      c.once(Events.ClientReady, (ready) => {
+        connected = true;
+        ctx.logger.audit('discord connected', { bot: label, user: ready.user.tag, guilds: ready.guilds.cache.size });
+        if (commands.size > 0) {
+          ready.application.commands
+            .set(toApplicationCommands(commands) as never)
+            .then(() => ctx.logger.info('slash commands registered', { bot: label, count: commands.size }))
+            .catch((err: unknown) => ctx.logger.error('slash command registration failed', { bot: label, error: String(err) }));
+        }
+      });
+      try {
+        await c.login(token);
+        state.client = c;
+      } catch (err) {
+        // degrade, don't crash the OS: surface the failure through health instead
+        state.failure = String(err);
+        ctx.logger.error('discord login failed', { bot: label, error: state.failure });
+        await c.destroy();
       }
-    });
-    try {
-      await c.login(token);
-      client = c;
-    } catch (err) {
-      // degrade, don't crash the OS: surface the failure through health instead
-      failure = String(err);
-      ctx.logger.error('discord login failed', { error: failure });
-      await c.destroy();
-    }
+    }));
   },
 
   async stop(): Promise<void> {
-    await client?.destroy();
-    client = null;
+    for (const bot of bots.values()) await bot.client?.destroy();
+    bots.clear();
     connected = false;
   },
 };
