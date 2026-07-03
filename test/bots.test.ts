@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { discoverBotTokens } from '../dist/index.js';
+import { discoverBotTokens, planBotChanges } from '../dist/index.js';
 
 test('no tokens means no bots', () => {
   assert.deepEqual(discoverBotTokens({}), []);
@@ -28,4 +28,29 @@ test('named instances join the default, sorted, lowercased labels', () => {
 
 test('named instances work without a default token', () => {
   assert.deepEqual(discoverBotTokens({ DISCORD_TOKEN__ONLY: 'o' }), [{ label: 'only', token: 'o' }]);
+});
+
+test('reconcile plan: unchanged bots untouched, new started, removed stopped, changed token restarted', () => {
+  const running = new Map([
+    ['default', 'tok-a'],
+    ['music', 'tok-b'],
+    ['old', 'tok-c'],
+  ]);
+  const desired = [
+    { label: 'default', token: 'tok-a' }, // unchanged
+    { label: 'music', token: 'tok-b2' }, // token rotated
+    { label: 'fresh', token: 'tok-d' }, // new
+    // 'old' removed
+  ];
+  const plan = planBotChanges(running, desired);
+  assert.deepEqual(plan.stop.sort(), ['music', 'old']);
+  assert.deepEqual(plan.start, [
+    { label: 'music', token: 'tok-b2' },
+    { label: 'fresh', token: 'tok-d' },
+  ]);
+});
+
+test('reconcile plan: no changes means an empty plan', () => {
+  const running = new Map([['default', 't']]);
+  assert.deepEqual(planBotChanges(running, [{ label: 'default', token: 't' }]), { start: [], stop: [] });
 });

@@ -277,19 +277,98 @@ export function discoverBotTokens(env: Record<string, string | undefined>): BotC
   return bots;
 }
 
+/** What has to change to get from the running bots to the desired ones. */
+export interface BotPlan {
+  start: BotCredential[];
+  stop: string[];
+}
+
+/**
+ * Diff running bots (label → token) against desired credentials. A changed
+ * token shows up as stop + start; an unchanged bot is left alone — this is
+ * what makes live credential reloads touch only the affected bots.
+ */
+export function planBotChanges(running: ReadonlyMap<string, string>, desired: readonly BotCredential[]): BotPlan {
+  const desiredTokens = new Map(desired.map((b) => [b.label, b.token]));
+  const stop = [...running.keys()].filter((label) => desiredTokens.get(label) !== running.get(label));
+  const start = desired.filter((b) => running.get(b.label) !== b.token);
+  return { start, stop };
+}
+
 // ---------------------------------------------------------------------------
 // The module.
 // ---------------------------------------------------------------------------
 
 interface BotState {
+  token: string;
   client: Client | null;
   failure: string | null;
 }
 
 let ctx: ModuleContext;
 let connected = false;
+let started = false;
+let handlers: { handle: (m: IncomingMessage) => Promise<void>; dispatch: (i: SlashInvocation) => Promise<void> } | null = null;
+let reconciling: Promise<void> = Promise.resolve();
+let cancelRetry: (() => void) | null = null;
 const bots = new Map<string, BotState>();
 const commands = new Map<string, RegisteredCommand>();
+
+async function startBot({ label, token }: BotCredential): Promise<void> {
+  const state: BotState = { token, client: null, failure: null };
+  bots.set(label, state);
+  const c = new Client({
+    intents: [
+      GatewayIntentBits.Guilds,
+      GatewayIntentBits.GuildMessages,
+      GatewayIntentBits.MessageContent,
+      GatewayIntentBits.DirectMessages,
+    ],
+    partials: [Partials.Channel], // required to receive DMs
+  });
+  const h = handlers as NonNullable<typeof handlers>;
+  c.on(Events.MessageCreate, (message) => void h.handle(toIncoming(message)));
+  c.on(Events.InteractionCreate, (interaction) => {
+    if (interaction.isChatInputCommand()) void h.dispatch(toInvocation(interaction));
+  });
+  c.once(Events.ClientReady, (ready) => {
+    connected = true;
+    ctx.logger.audit('discord connected', { bot: label, user: ready.user.tag, guilds: ready.guilds.cache.size });
+    if (commands.size > 0) {
+      ready.application.commands
+        .set(toApplicationCommands(commands) as never)
+        .then(() => ctx.logger.info('slash commands registered', { bot: label, count: commands.size }))
+        .catch((err: unknown) => ctx.logger.error('slash command registration failed', { bot: label, error: String(err) }));
+    }
+  });
+  try {
+    await c.login(token);
+    state.client = c;
+  } catch (err) {
+    // degrade, don't crash the OS: surface the failure through health instead
+    state.failure = String(err);
+    ctx.logger.error('discord login failed', { bot: label, error: state.failure });
+    await c.destroy();
+  }
+}
+
+/** Bring running bots in line with the current credentials. Serialized — overlapping calls queue. */
+function reconcile(): Promise<void> {
+  reconciling = reconciling.then(async () => {
+    if (!started) return;
+    const desired = discoverBotTokens(process.env);
+    const running = new Map([...bots].map(([label, state]) => [label, state.token]));
+    const plan = planBotChanges(running, desired);
+    for (const label of plan.stop) {
+      const bot = bots.get(label);
+      bots.delete(label);
+      await bot?.client?.destroy();
+      ctx.logger.audit('discord bot stopped', { bot: label });
+    }
+    await Promise.all(plan.start.map(startBot));
+  });
+  return reconciling;
+}
 
 const discord: ProperModule = {
   initialize(context: ModuleContext): void {
@@ -331,55 +410,36 @@ const discord: ProperModule = {
     });
   },
 
+  registerEvents(events): void {
+    // the kernel reloads the workspace .env and emits this — registering,
+    // replacing, or removing a bot never needs a restart
+    events.on('credentials.changed', () => void reconcile());
+  },
+
   async start(): Promise<void> {
-    const credentials = discoverBotTokens(process.env);
-    if (credentials.length === 0) {
-      ctx.logger.warn('no bot token set — discord module is idle', { hint: 'DISCORD_TOKEN or DISCORD_TOKEN__<NAME>' });
-      return;
-    }
-    const handle = createMessageHandler(ctx);
-    const dispatch = createSlashDispatcher(commands, ctx.logger);
+    started = true;
     // every bot shares the handlers, plugins, and AI routing; each answers
     // only its own mentions/DMs because the adapter checks its own user id
-    await Promise.all(credentials.map(async ({ label, token }) => {
-      const state: BotState = { client: null, failure: null };
-      bots.set(label, state);
-      const c = new Client({
-        intents: [
-          GatewayIntentBits.Guilds,
-          GatewayIntentBits.GuildMessages,
-          GatewayIntentBits.MessageContent,
-          GatewayIntentBits.DirectMessages,
-        ],
-        partials: [Partials.Channel], // required to receive DMs
-      });
-      c.on(Events.MessageCreate, (message) => void handle(toIncoming(message)));
-      c.on(Events.InteractionCreate, (interaction) => {
-        if (interaction.isChatInputCommand()) void dispatch(toInvocation(interaction));
-      });
-      c.once(Events.ClientReady, (ready) => {
-        connected = true;
-        ctx.logger.audit('discord connected', { bot: label, user: ready.user.tag, guilds: ready.guilds.cache.size });
-        if (commands.size > 0) {
-          ready.application.commands
-            .set(toApplicationCommands(commands) as never)
-            .then(() => ctx.logger.info('slash commands registered', { bot: label, count: commands.size }))
-            .catch((err: unknown) => ctx.logger.error('slash command registration failed', { bot: label, error: String(err) }));
-        }
-      });
-      try {
-        await c.login(token);
-        state.client = c;
-      } catch (err) {
-        // degrade, don't crash the OS: surface the failure through health instead
-        state.failure = String(err);
-        ctx.logger.error('discord login failed', { bot: label, error: state.failure });
-        await c.destroy();
-      }
-    }));
+    handlers = { handle: createMessageHandler(ctx), dispatch: createSlashDispatcher(commands, ctx.logger) };
+    if (discoverBotTokens(process.env).length === 0) {
+      ctx.logger.warn('no bot token set — discord module is idle', { hint: 'DISCORD_TOKEN or DISCORD_TOKEN__<NAME>' });
+    }
+    await reconcile();
+    // a failed bot retries once a minute — fixing a token or enabling a
+    // missing intent in the Developer Portal heals without a restart
+    cancelRetry = ctx.scheduler.every('discord.retry-failed-bots', 60_000, async () => {
+      const failed = [...bots].filter(([, state]) => state.failure !== null).map(([label]) => label);
+      if (failed.length === 0) return;
+      for (const label of failed) bots.delete(label);
+      await reconcile();
+    });
   },
 
   async stop(): Promise<void> {
+    started = false;
+    cancelRetry?.();
+    cancelRetry = null;
+    await reconciling.catch(() => {});
     for (const bot of bots.values()) await bot.client?.destroy();
     bots.clear();
     connected = false;

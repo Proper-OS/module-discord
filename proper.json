@@ -1,6 +1,6 @@
 {
   "name": "discord",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "Discord Platform Module: bridges Discord to the ProperOS AI router and event bus",
   "author": "ProperOS",
   "license": "MIT",
