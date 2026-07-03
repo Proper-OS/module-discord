@@ -6,6 +6,14 @@
   "license": "MIT",
   "entry": "dist/index.js",
   "ui": "ui",
+  "credentials": [
+    {
+      "env": "DISCORD_TOKEN",
+      "label": "Bot Token",
+      "description": "From the Discord Developer Portal (your application → Bot → Token). The bot needs the Message Content intent enabled.",
+      "secret": true
+    }
+  ],
   "repository": "https://github.com/Proper-OS/module-discord",
   "dependencies": []
 }

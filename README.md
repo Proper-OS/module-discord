@@ -17,8 +17,14 @@ What it does:
   touching discord.js or the kernel.
 - Degrades instead of crashing: a missing or bad `DISCORD_TOKEN` shows up in
   `proper health` while the rest of the OS keeps running.
-- Ships a module UI (`ui/`) for the ProperOS web interface that lists and
-  embeds the UIs of attached plugins.
+- Declares its credential (`DISCORD_TOKEN`) in `proper.json`, so it appears
+  on the ProperOS web interface's central **Credentials** page.
+- Ships a module UI (`ui/`) that is its manage page in the ProperOS web
+  interface — **the reference implementation of in-module plugin
+  management**: installed plugins with enable/disable/remove and embedded
+  plugin UIs, plus a Discover section (from the shell's generated
+  `discover.json`) with Official/Trusted/Third-party badges and one-click
+  install.
 
 ## Install
 
