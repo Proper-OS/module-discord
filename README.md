@@ -7,6 +7,14 @@ hosts plugins that add slash commands.
 
 What it does:
 
+- **Runs one bot or many.** `DISCORD_TOKEN` is the default bot; every
+  `DISCORD_TOKEN__<NAME>` (e.g. `DISCORD_TOKEN__MUSIC`) runs another —
+  registered on the ProperOS Credentials page, which shows each bot's name
+  and avatar. All bots share this module's plugins, slash commands, AI
+  routing, and memory, so one assistant can sit in several voice channels
+  of the same guild at once. Each bot answers only its own mentions and
+  DMs; a bad token degrades that bot alone, and `proper health` reports
+  per-bot gateway status.
 - Emits every Discord message as a platform-agnostic
   `platform.message.received` event on the kernel bus.
 - Routes mentions and DMs through the Core's AI router (`ctx.ai.handle`) and
