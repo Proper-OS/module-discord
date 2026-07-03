@@ -18,6 +18,11 @@
   .grow { flex: 1; min-width: 0; }
   .badge { display: inline-block; font-size: 0.72rem; border-radius: 999px; padding: 0.1rem 0.6rem; border: 1px solid var(--pos-border); }
   .badge.version { color: var(--pos-muted); }
+  .badge.ok { color: var(--pos-ok); background: color-mix(in srgb, var(--pos-ok) 12%, transparent); border-color: transparent; }
+  .badge.danger { color: var(--pos-danger); background: color-mix(in srgb, var(--pos-danger) 12%, transparent); border-color: transparent; }
+  .avatar { width: 28px; height: 28px; border-radius: 50%; }
+  .warning { margin-top: 0.5rem; padding: 0.4rem 0.6rem; border: 1px solid color-mix(in srgb, var(--pos-warn) 40%, transparent); background: color-mix(in srgb, var(--pos-warn) 10%, transparent); color: var(--pos-warn); border-radius: 0.375rem; font-size: 0.82rem; }
+  .id { font-family: ui-monospace, monospace; font-size: 0.72rem; color: var(--pos-muted); }
   .badge.official { color: var(--pos-accent); background: color-mix(in srgb, var(--pos-accent) 12%, transparent); border-color: transparent; }
   .badge.trusted { color: var(--pos-ok); background: color-mix(in srgb, var(--pos-ok) 12%, transparent); border-color: transparent; }
   .badge.third-party { color: var(--pos-warn); background: color-mix(in srgb, var(--pos-warn) 12%, transparent); border-color: transparent; }
@@ -37,11 +42,15 @@
     <h1>Discord</h1>
     <p>Bridges Discord to the ProperOS AI router. Mentions and DMs are answered by whatever
        AI provider module is installed.</p>
-    <p>Connection: set the <strong>Bot Token</strong> on the shell's <a href="/credentials" target="_top">Credentials</a> page,
-       then restart the kernel — status shows up in <code>proper health</code>.</p>
+    <p>Register bots on the <a href="/credentials" target="_top">Credentials</a> page — every
+       registered bot shares this module's plugins, commands, and memory, and connects while
+       the kernel (<code>proper start</code>) is running.</p>
   </div>
 
   <div id="status"></div>
+
+  <h2>Bots</h2>
+  <div id="bots"><p>Loading…</p></div>
 
   <h2>Installed plugins</h2>
   <div id="plugins"><p>Loading…</p></div>
@@ -70,11 +79,45 @@
 
   function badge(text, kind) { return `<span class="badge ${kind}">${text}</span>`; }
 
+  function renderBots(credentials) {
+    const el = document.getElementById('bots');
+    const bots = (credentials.credentials || []).flatMap((c) => c.instances);
+    if (bots.length === 0) {
+      el.innerHTML = '<div class="card"><p>No bots registered yet — add one on the '
+        + '<a href="/credentials" target="_top">Credentials</a> page.</p></div>';
+      return;
+    }
+    el.innerHTML = bots.map((bot) => {
+      const identity = bot.identity || {};
+      const warnings = identity.warnings || [];
+      let statusBadge;
+      if (identity.status === 'invalid') statusBadge = badge('token rejected by Discord', 'danger');
+      else if (identity.status === 'unreachable') statusBadge = badge('status unavailable', 'version');
+      else if (warnings.length > 0) statusBadge = badge('action needed', 'third-party');
+      else statusBadge = badge('ready — online while the kernel runs', 'ok');
+      return `
+        <div class="card">
+          <div class="row">
+            ${identity.avatarUrl ? `<img class="avatar" src="${identity.avatarUrl}" alt="">` : ''}
+            <strong>${identity.name || bot.instance}</strong>
+            ${badge(bot.instance, 'version')}
+            ${identity.id ? `<span class="id">${identity.id}</span>` : ''}
+            <span class="grow"></span>
+            ${statusBadge}
+          </div>
+          ${identity.status === 'invalid' ? '<div class="warning">Discord rejected this token. Re-register the bot with a fresh token on the <a href="/credentials" target="_top">Credentials</a> page.</div>' : ''}
+          ${warnings.map((w) => `<div class="warning">${w}</div>`).join('')}
+        </div>`;
+    }).join('');
+  }
+
   async function refresh() {
-    const [plugins, discover] = await Promise.all([
+    const [plugins, discover, credentials] = await Promise.all([
       fetch('plugins.json').then((r) => r.json()),
       fetch('discover.json').then((r) => r.json()),
+      fetch('credentials.json').then((r) => r.json()),
     ]);
+    renderBots(credentials);
 
     const installedEl = document.getElementById('plugins');
     installedEl.innerHTML = plugins.plugins.length === 0
