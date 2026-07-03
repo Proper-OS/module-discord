@@ -30,6 +30,15 @@ test('named instances work without a default token', () => {
   assert.deepEqual(discoverBotTokens({ DISCORD_TOKEN__ONLY: 'o' }), [{ label: 'only', token: 'o' }]);
 });
 
+test('disabled (_OFF) keys are never picked up as bots', () => {
+  const bots = discoverBotTokens({
+    DISCORD_TOKEN_OFF: 'paused-default',
+    DISCORD_TOKEN_OFF__MUSIC: 'paused-music',
+    DISCORD_TOKEN__LIVE: 'live',
+  });
+  assert.deepEqual(bots, [{ label: 'live', token: 'live' }]);
+});
+
 test('reconcile plan: unchanged bots untouched, new started, removed stopped, changed token restarted', () => {
   const running = new Map([
     ['default', 'tok-a'],

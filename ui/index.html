@@ -13,6 +13,7 @@
   h2 { font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--pos-muted); margin: 1.5rem 0 0.5rem; }
   p { color: var(--pos-muted); font-size: 0.9rem; margin: 0.25rem 0; }
   code { font-family: ui-monospace, monospace; font-size: 0.85em; }
+  a { color: var(--pos-accent); }
   .plugin iframe { width: 100%; border: 1px solid var(--pos-border); border-radius: 0.375rem; background: var(--pos-surface); margin-top: 0.5rem; height: 11rem; }
   .row { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
   .grow { flex: 1; min-width: 0; }
@@ -79,6 +80,19 @@
 
   function badge(text, kind) { return `<span class="badge ${kind}">${text}</span>`; }
 
+  // Bot actions go to the shell's credentials API (respond=json); the
+  // kernel hot-reloads the .env, so disable/remove take effect live.
+  async function credentialAct(fields) {
+    status.textContent = 'Working…';
+    status.className = '';
+    const body = new URLSearchParams({ ...fields, respond: 'json' });
+    const response = await fetch('/api/credentials', { method: 'POST', body });
+    const result = await response.json();
+    status.textContent = result.msg || result.error || 'Done.';
+    status.className = result.ok ? 'ok' : 'error';
+    await refresh();
+  }
+
   function renderBots(credentials) {
     const el = document.getElementById('bots');
     const bots = (credentials.credentials || []).flatMap((c) => c.instances);
@@ -91,10 +105,13 @@
       const identity = bot.identity || {};
       const warnings = identity.warnings || [];
       let statusBadge;
-      if (identity.status === 'invalid') statusBadge = badge('token rejected by Discord', 'danger');
+      if (bot.disabled) statusBadge = badge('disabled', 'third-party');
+      else if (identity.status === 'invalid') statusBadge = badge('token rejected by Discord', 'danger');
       else if (identity.status === 'unreachable') statusBadge = badge('status unavailable', 'version');
       else if (warnings.length > 0) statusBadge = badge('action needed', 'third-party');
       else statusBadge = badge('ready — online while the kernel runs', 'ok');
+      const editable = bot.source === 'env-file';
+      const manageHref = `/credentials?focus=${encodeURIComponent(bot.env)}#cred-${bot.env}`;
       return `
         <div class="card">
           <div class="row">
@@ -105,8 +122,14 @@
             <span class="grow"></span>
             ${statusBadge}
           </div>
-          ${identity.status === 'invalid' ? '<div class="warning">Discord rejected this token. Re-register the bot with a fresh token on the <a href="/credentials" target="_top">Credentials</a> page.</div>' : ''}
-          ${warnings.map((w) => `<div class="warning">${w}</div>`).join('')}
+          <div class="row" style="margin-top:0.5rem">
+            <a href="${manageHref}" target="_top">Manage token</a>
+            <span class="grow"></span>
+            ${editable ? `<button data-cred-action="${bot.disabled ? 'enable' : 'disable'}" data-env="${bot.env}">${bot.disabled ? 'Enable' : 'Disable'}</button>` : ''}
+            ${editable ? `<button class="danger" data-cred-action="clear" data-env="${bot.env}">Remove</button>` : ''}
+          </div>
+          ${!bot.disabled && identity.status === 'invalid' ? '<div class="warning">Discord rejected this token. Use “Manage token” to replace it.</div>' : ''}
+          ${bot.disabled ? '' : warnings.map((w) => `<div class="warning">${w}</div>`).join('')}
         </div>`;
     }).join('');
   }
@@ -155,9 +178,13 @@
   }
 
   document.addEventListener('click', (event) => {
-    const button = event.target.closest('button[data-action]');
+    const button = event.target.closest('button[data-action], button[data-cred-action]');
     if (!button) return;
     button.disabled = true;
+    if (button.dataset.credAction) {
+      credentialAct({ action: button.dataset.credAction, env: button.dataset.env });
+      return;
+    }
     const { action, name, spec } = button.dataset;
     act(spec ? { action, spec } : { action, name });
   });
