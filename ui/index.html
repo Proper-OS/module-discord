@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Discord module</title>
+<!-- the ProperOS standard theme, published by the shell -->
+<link rel="stylesheet" href="/theme.css">
+<style>
+  main { max-width: 48rem; margin: 0 auto; padding: 1.5rem; }
+  .card { background: var(--pos-surface); border: 1px solid var(--pos-border); border-radius: 0.5rem; padding: 1rem 1.25rem; margin-bottom: 1rem; }
+  h1 { font-size: 1.25rem; margin: 0 0 0.25rem; }
+  h2 { font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--pos-muted); margin: 1.5rem 0 0.5rem; }
+  p { color: var(--pos-muted); font-size: 0.9rem; margin: 0.25rem 0; }
+  code { font-family: ui-monospace, monospace; font-size: 0.85em; }
+  .plugin iframe { width: 100%; border: 1px solid var(--pos-border); border-radius: 0.375rem; background: var(--pos-surface); margin-top: 0.5rem; height: 14rem; }
+  .badge { display: inline-block; font-size: 0.75rem; color: var(--pos-accent); border: 1px solid var(--pos-border); border-radius: 999px; padding: 0.1rem 0.6rem; margin-left: 0.5rem; }
+</style>
+</head>
+<body>
+<main>
+  <div class="card">
+    <h1>Discord</h1>
+    <p>Bridges Discord to the ProperOS AI router. Mentions and DMs are answered by whatever
+       AI provider module is installed.</p>
+    <p>Connection: set the <code>DISCORD_TOKEN</code> environment variable and start the kernel —
+       status shows up in <code>proper health</code>.</p>
+  </div>
+
+  <h2>Plugins</h2>
+  <div id="plugins"><p>Loading…</p></div>
+</main>
+<script>
+  // Plugin UIs hook into this module UI the same way this UI hooks into the
+  // shell: the shell generates ./plugins.json, and each plugin with a `ui`
+  // directory gets embedded below.
+  fetch('plugins.json')
+    .then((r) => r.json())
+    .then(({ plugins }) => {
+      const el = document.getElementById('plugins');
+      if (plugins.length === 0) {
+        el.innerHTML = '<div class="card"><p>No plugins installed.</p></div>';
+        return;
+      }
+      el.innerHTML = plugins.map((p) => `
+        <div class="card plugin">
+          <strong>${p.name}</strong><span class="badge">v${p.version}</span>
+          ${p.description ? `<p>${p.description}</p>` : ''}
+          ${p.ui ? `<iframe src="${p.ui}" title="${p.name}"></iframe>` : ''}
+        </div>`).join('');
+    })
+    .catch(() => { document.getElementById('plugins').innerHTML = '<div class="card"><p>Could not load plugin list.</p></div>'; });
+</script>
+</body>
+</html>

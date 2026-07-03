@@ -1,0 +1,11 @@
+{
+  "name": "discord",
+  "version": "0.1.0",
+  "description": "Discord Platform Module: bridges Discord to the ProperOS AI router and event bus",
+  "author": "ProperOS",
+  "license": "MIT",
+  "entry": "dist/index.js",
+  "ui": "ui",
+  "repository": "https://github.com/Proper-OS/module-discord",
+  "dependencies": []
+}
